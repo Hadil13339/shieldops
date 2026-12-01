@@ -1,0 +1,114 @@
+name: ShieldOps DevSecOps Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  devsecops:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: hadil5/shieldops:latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      # 1. Build + tests unitaires
+      - name: Build & unit tests
+        run: mvn -B clean verify
+
+      # 2. Detection de secrets
+      - name: Gitleaks (secrets)
+        continue-on-error: true
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 3. SAST
+      - name: SonarCloud (SAST)
+        continue-on-error: true
+        uses: SonarSource/sonarqube-scan-action@v5.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.organization=${{ secrets.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ secrets.SONAR_PROJECT_KEY }}
+            -Dsonar.sources=src/main
+            -Dsonar.tests=src/test/java
+            -Dsonar.java.binaries=target/classes
+
+      # 4. Image Docker
+      - name: Docker build
+        run: docker build -t $IMAGE .
+
+      # 5. SCA / Container (version sure epinglee)
+      - name: Trivy (image scan)
+        continue-on-error: true
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v ${{ github.workspace }}:/out \
+            aquasec/trivy:0.69.3 image \
+            --severity HIGH,CRITICAL --exit-code 0 \
+            --format table --output /out/trivy-report.txt $IMAGE
+          cat trivy-report.txt
+
+      # 6. DAST
+      - name: Start application for DAST
+        run: |
+          docker run -d --name shieldops -p 8080:8080 $IMAGE
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8080/actuator/health && break
+            sleep 2
+          done
+
+      - name: OWASP ZAP baseline scan (DAST)
+        continue-on-error: true
+        run: |
+          mkdir -p zap && chmod 777 zap
+          docker run --rm --network host \
+            -v ${{ github.workspace }}/zap:/zap/wrk:rw \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://localhost:8080 \
+            -r zap-report.html -J zap-report.json -I
+
+      - name: Stop application
+        if: always()
+        run: docker rm -f shieldops || true
+
+      # 7. Rapports
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: |
+            trivy-report.txt
+            zap/zap-report.html
+            zap/zap-report.json
+          if-no-files-found: ignore
+
+      # 8. Livraison
+      - name: Login Docker Hub
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image
+        if: github.ref == 'refs/heads/main'
+        run: docker push $IMAGE
