@@ -1,22 +1,32 @@
-async function loadTip() {
-  const res = await fetch('/api/tips/random');
-  const data = await res.json();
-  document.getElementById('tip').textContent = data.tip;
+function showTip(text) {
+  document.getElementById('tip').textContent = text;
 }
 
-async function loadStatus() {
-  const res = await fetch('/api/status');
-  const data = await res.json();
-  document.getElementById('status').textContent = data.status;
-  const list = document.getElementById('tools');
-  list.textContent = '';
-  data.securityPipeline.forEach(tool => {
-    const li = document.createElement('li');
-    li.textContent = '✅ ' + tool;
-    list.appendChild(li);
-  });
+function loadTip() {
+  fetch('/api/tips/random')
+    .then(res => res.json())
+    .then(data => showTip(data.tip))
+    .catch(() => showTip('Conseil indisponible pour le moment.'));
 }
 
-document.getElementById('next').addEventListener('click', loadTip);
+function loadStatus() {
+  fetch('/api/status')
+    .then(res => res.json())
+    .then(data => {
+      document.getElementById('status').textContent = data.status;
+      const list = document.getElementById('tools');
+      list.textContent = '';
+      data.securityPipeline.forEach(tool => {
+        const li = document.createElement('li');
+        li.textContent = '✅ ' + tool;
+        list.appendChild(li);
+      });
+    })
+    .catch(() => {
+      document.getElementById('status').textContent = 'Indisponible';
+    });
+}
+
+document.getElementById('next').addEventListener('click', () => loadTip());
 loadTip();
 loadStatus();
