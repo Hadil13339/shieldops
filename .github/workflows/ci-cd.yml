@@ -52,8 +52,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # 3. SAST
+            # 3. SAST
       - name: SonarCloud (SAST)
-        continue-on-error: true
         uses: SonarSource/sonarqube-scan-action@v5.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -65,6 +65,7 @@ jobs:
             -Dsonar.sources=src/main
             -Dsonar.tests=src/test/java
             -Dsonar.java.binaries=target/classes
+            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
 
       # 4. Image Docker (2 tags : latest + sha du commit)
       - name: Docker build
